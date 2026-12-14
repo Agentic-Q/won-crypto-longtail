@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Won Crypto — Solana Long-Tail Survival Radar</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--tx:#e6edf3;--mut:#8b949e;--acc:#3fb950;--warn:#d29922;--bad:#f85149}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{padding:16px;max-width:960px;margin:auto}h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mut);font-size:13px}
+main{max-width:960px;margin:auto;padding:0 16px 40px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-size:14px;cursor:pointer}
+button.on{border-color:var(--acc);color:var(--acc)}
+input,select{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer}
+.card h3{margin:0 0 6px;font-size:16px;word-break:break-word}
+.row{display:flex;justify-content:space-between;font-size:13px;color:var(--mut);margin:3px 0}.row b{color:var(--tx);font-weight:600}
+.score{font-size:26px;font-weight:700}.ok{color:var(--acc)}.mid{color:var(--warn)}.low{color:var(--bad)}
+.tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:99px;padding:2px 8px;color:var(--mut);margin-right:4px}
+.note{font-size:12px;color:var(--mut);line-height:1.5}
+#detail{display:none;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+textarea{width:100%;min-height:180px;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px}
+canvas{width:100%;height:180px}
+a{color:#58a6ff}
+</style>
+</head>
+<body>
+<header>
+<h1>🪙 Won Crypto — Solana Long-Tail Survival Radar</h1>
+<div class="sub">Pool Solana baru &amp; trending, dinilai pakai skor survival heuristik kami. Data: CoinGecko API (onchain) · fallback publik GeckoTerminal bila key belum dipasang.</div>
+<div class="bar">
+<button id="tabTrending" class="on">🔥 Trending</button>
+<button id="tabNew">🌱 Pool Baru</button>
+<button id="btnRefresh">↻ Refresh snapshot</button>
+<select id="sort"><option value="score">Urut: Skor survival</option><option value="liq">Likuiditas terbesar</option><option value="vol">Volume 24j terbesar</option><option value="new">Paling baru</option></select>
+</div>
+<div class="bar">
+<input id="cgKey" type="password" placeholder="CoinGecko Demo API key (opsional, tersimpan di browser kamu saja)" size="42">
+<button id="btnKey">Pasang key</button>
+</div>
+<div class="note" id="status">Memuat snapshot…</div>
+</header>
+<main>
+<section id="detail"></section>
+<div class="grid" id="grid"></div>
+<h2 style="font-size:18px;margin-top:28px">📋 Rekap harian (siap salin)</h2>
+<textarea id="recap" readonly></textarea>
+<div class="bar"><button id="btnCopy">Salin rekap</button><span class="note" id="copyMsg"></span></div>
+<p class="note">Skor survival adalah <b>heuristik Won Crypto</b>, bukan field CoinGecko dan bukan saran finansial. Inputnya ditampilkan di tiap kartu: likuiditas, rasio volume/likuiditas, umur pool, dan aktivitas transaksi. Selalu verifikasi di sumbernya sebelum bertindak. Atribusi data: CoinGecko API / GeckoTerminal.</p>
+</main>
+<script>
+"use strict";
+var state={tab:"trending",pools:[],fetchedAt:null,source:""};
+var $=function(id){return document.getElementById(id)};
+function fmtUsd(n){n=parseFloat(n);if(!isFinite(n))return"-";if(n>=1e6)return"$"+(n/1e6).toFixed(2)+"jt";if(n>=1e3)return"$"+(n/1e3).toFixed(1)+"rb";return"$"+n.toFixed(2)}
+function ageH(p){return Math.max(0,(Date.now()-new Date(p.pool_created_at).getTime())/36e5)}
+function ageTxt(p){var h=ageH(p);if(h<1)return Math.round(h*60)+" mnt";if(h<48)return h.toFixed(1)+" jam";return (h/24).toFixed(1)+" hari"}
+// Skor survival heuristik Won Crypto (0-100). Bukan field CoinGecko.
+function score(p){
+ var liq=parseFloat(p.reserve_in_usd)||0, vol=parseFloat((p.volume_usd||{}).h24)||0;
+ var tx=(p.transactions||{}).h24||{}, buys=tx.buys||0, sells=tx.sells||0, h=ageH(p);
+ var sLiq=Math.min(35,Math.max(0,(Math.log10(liq+1)-2)/4*35));            // $100→0, $1jt→35
+ var ratio=liq>0?vol/liq:0;
+ var sRatio=ratio<=0?0:ratio<0.05?ratio/0.05*10:ratio<=2?10+Math.min(15,(ratio-0.05)/1.95*15):Math.max(0,25-(ratio-2)*5); // churn ekstrem dihukum
+ var sAge=Math.min(20,h/72*20);                                            // matang di 3 hari
+ var tot=buys+sells, sTx=tot===0?0:Math.min(20,Math.log10(tot+1)/3*20)*(buys>=sells?1:0.6);
+ var total=Math.round(sLiq+sRatio+sAge+sTx);
+ return {total:total,liq:liq,vol:vol,ratio:ratio,buys:buys,sells:sells,
+  parts:{likuiditas:Math.round(sLiq),rasioVolLiq:Math.round(sRatio),umur:Math.round(sAge),transaksi:Math.round(sTx)}};
+}
+function cls(s){return s>=60?"ok":s>=35?"mid":"low"}
+function render(){
+ var list=state.pools.slice();
+ var mode=$("sort").value;
+ list.sort(function(a,b){
+  if(mode==="liq")return (parseFloat(b.reserve_in_usd)||0)-(parseFloat(a.reserve_in_usd)||0);
+  if(mode==="vol")return (parseFloat((b.volume_usd||{}).h24)||0)-(parseFloat((a.volume_usd||{}).h24)||0);
+  if(mode==="new")return new Date(b.pool_created_at)-new Date(a.pool_created_at);
+  return score(b).total-score(a).total;
+ });
+ $("grid").innerHTML=list.map(function(p,i){
+  var s=score(p), ch=parseFloat((p.price_change_percentage||{}).h24);
+  return '<article class="card" data-i="'+state.pools.indexOf(p)+'"><h3>'+esc(p.name)+'</h3>'+
+  '<span class="tag">'+(state.tab==="new"?"pool baru":"trending")+'</span><span class="tag">umur '+ageTxt(p)+'</span>'+
+  '<div class="row"><span>Skor survival (heuristik kami)</span><span class="score '+cls(s.total)+'">'+s.total+'</span></div>'+
+  '<div class="row"><span>Likuiditas</span><b>'+fmtUsd(s.liq)+'</b></div>'+
+  '<div class="row"><span>Volume 24j</span><b>'+fmtUsd(s.vol)+'</b></div>'+
+  '<div class="row"><span>Rasio vol/liq</span><b>'+s.ratio.toFixed(2)+'×</b></div>'+
+  '<div class="row"><span>Buy/Sell 24j</span><b>'+s.buys+' / '+s.sells+'</b></div>'+
+  '<div class="row"><span>Perubahan 24j</span><b>'+(isFinite(ch)?ch.toFixed(1)+"%":"-")+'</b></div>'+
+  '<div class="note">Input skor → likuiditas '+s.parts.likuiditas+'/35 · rasio '+s.parts.rasioVolLiq+'/25 · umur '+s.parts.umur+'/20 · transaksi '+s.parts.transaksi+'/20</div></article>';
+ }).join("")||'<p class="note">Tidak ada data. Coba refresh.</p>';
+ var cards=document.querySelectorAll(".card");
+ for(var i=0;i<cards.length;i++)cards[i].addEventListener("click",function(){showDetail(state.pools[+this.getAttribute("data-i")])});
+ buildRecap(list);
+}
+function esc(s){return String(s||"").replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function buildRecap(list){
+ var top=list.slice().sort(function(a,b){return score(b).total-score(a).total}).slice(0,5);
+ var risky=list.filter(function(p){return score(p).total<35}).slice(0,3);
+ var d=new Date().toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+ var t="🪙 Rekap Long-Tail Solana — "+d+"\nSumber: "+state.source+" · snapshot "+(state.fetchedAt?state.fetchedAt.toLocaleTimeString("id-ID"):"-")+" WIB\n\n🏆 Skor survival tertinggi (heuristik Won Crypto):\n";
+ top.forEach(function(p,i){var s=score(p);t+=(i+1)+". "+p.name+" — skor "+s.total+"/100, likuiditas "+fmtUsd(s.liq)+", vol 24j "+fmtUsd(s.vol)+", umur "+ageTxt(p)+"\n"});
+ if(risky.length){t+="\n⚠️ Hati-hati, skor rendah:\n";risky.forEach(function(p){var s=score(p);t+="• "+p.name+" — skor "+s.total+"/100, likuiditas "+fmtUsd(s.liq)+"\n"})}
+ t+="\nBukan saran finansial. Selalu verifikasi sendiri. Data: CoinGecko API.";
+ $("recap").value=t;
+}
+function showDetail(p){
+ var s=score(p), el=$("detail"); el.style.display="block";
+ el.innerHTML="<h3 style='margin:0 0 8px'>"+esc(p.name)+"</h3>"+
+ '<div class="row"><span>Alamat pool</span><b style="word-break:break-all">'+esc(p.address)+'</b></div>'+
+ '<div class="row"><span>Harga token dasar</span><b>$'+esc(p.base_token_price_usd)+'</b></div>'+
+ '<div class="row"><span>FDV</span><b>'+fmtUsd(p.fdv_usd)+'</b></div>'+
+ '<div class="row"><span>Skor survival</span><b class="'+cls(s.total)+'">'+s.total+'/100</b></div>'+
+ '<p class="note">Chart OHLCV 48 jam terakhir (per jam). <a target="_blank" rel="noopener" href="https://www.geckoterminal.com/solana/pools/'+esc(p.address)+'">Lihat di GeckoTerminal ↗</a></p>'+
+ '<canvas id="chart" width="900" height="360"></canvas>'+
+ '<div class="bar"><button id="btnClose">Tutup</button></div>';
+ $("btnClose").addEventListener("click",function(){el.style.display="none"});
+ el.scrollIntoView({behavior:"smooth"});
+ fetchOhlcv(p.address).then(drawChart).catch(function(){$("detail").insertAdjacentHTML("beforeend",'<p class="note">Chart tidak tersedia saat ini.</p>')});
+}
+function drawChart(rows){
+ var c=$("chart"); if(!c||!rows.length)return; var x=c.getContext("2d");
+ var closes=rows.map(function(r){return r[4]}), mn=Math.min.apply(null,closes), mx=Math.max.apply(null,closes);
+ x.clearRect(0,0,c.width,c.height); x.strokeStyle="#3fb950"; x.lineWidth=3; x.beginPath();
+ closes.forEach(function(v,i){var px=i/(closes.length-1)* (c.width-20)+10, py=c.height-15-((v-mn)/((mx-mn)||1))*(c.height-30); i?x.lineTo(px,py):x.moveTo(px,py)});
+ x.stroke();
+}
+function cgKey(){try{return localStorage.getItem("cg_demo_key")||""}catch(e){return""}}
+function fetchPools(){
+ $("status").textContent="Mengambil snapshot "+(state.tab==="new"?"pool baru":"trending")+" Solana…";
+ var key=cgKey(), kind=state.tab==="new"?"new_pools":"trending_pools";
+ var cg="https://api.coingecko.com/api/v3/onchain/networks/solana/"+kind;
+ var gt="https://api.geckoterminal.com/api/v2/networks/solana/"+kind+"?page=1";
+ var attempt=key?fetch(cg,{headers:{"x-cg-demo-api-key":key}}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(j){return{rows:j.data,src:"CoinGecko API (Demo key)"}})
+   :Promise.reject(new Error("no key"));
+ return attempt.catch(function(){
+   return fetch(gt,{headers:{Accept:"application/json"}}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()})
+     .then(function(j){return{rows:j.data,src:"GeckoTerminal publik (fallback, key CoinGecko belum dipasang)"}});
+ }).then(function(res){
+   state.pools=(res.rows||[]).map(function(d){return d.attributes});
+   state.fetchedAt=new Date(); state.source=res.src;
+   $("status").textContent="Snapshot "+state.fetchedAt.toLocaleString("id-ID")+" · "+state.pools.length+" pool · sumber: "+res.src+". Snapshot di-cache di halaman ini; refresh manual untuk data terbaru.";
+   render();
+ }).catch(function(e){$("status").textContent="Gagal ambil data ("+e.message+"). Coba refresh lagi sebentar."});
+}
+function fetchOhlcv(addr){
+ var key=cgKey();
+ var cg="https://api.coingecko.com/api/v3/onchain/networks/solana/pools/"+addr+"/ohlcv/hour?aggregate=1&limit=48";
+ var gt="https://api.geckoterminal.com/api/v2/networks/solana/pools/"+addr+"/ohlcv/hour?aggregate=1&limit=48";
+ var p=key?fetch(cg,{headers:{"x-cg-demo-api-key":key}}).then(function(r){if(!r.ok)throw 0;return r.json()}):Promise.reject(0);
+ return p.catch(function(){return fetch(gt).then(function(r){return r.json()})})
+   .then(function(j){return ((j.data||{}).attributes||{}).ohlcv_list||[]});
+}
+$("tabTrending").addEventListener("click",function(){state.tab="trending";this.classList.add("on");$("tabNew").classList.remove("on");fetchPools()});
+$("tabNew").addEventListener("click",function(){state.tab="new";this.classList.add("on");$("tabTrending").classList.remove("on");fetchPools()});
+$("btnRefresh").addEventListener("click",fetchPools);
+$("sort").addEventListener("change",render);
+$("btnKey").addEventListener("click",function(){
+ var v=$("cgKey").value.trim();
+ try{v?localStorage.setItem("cg_demo_key",v):localStorage.removeItem("cg_demo_key")}catch(e){}
+ $("cgKey").value=""; fetchPools();
+});
+$("btnCopy").addEventListener("click",function(){
+ var t=$("recap"); t.select();
+ var done=function(){$("copyMsg").textContent="Tersalin ✓"};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t.value).then(done,function(){document.execCommand("copy");done()});
+ else{document.execCommand("copy");done()}
+});
+fetchPools();
+</script>
+</body>
+</html>
