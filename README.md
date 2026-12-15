@@ -56,6 +56,12 @@ Solana pools (`networks/solana`). The product is a screening/curation tool for
 Solana's long-tail token launches: which new pools look like they might
 survive, and which look fragile.
 
+## Screenshots
+
+![Trending Solana pools with survival scores](screenshots/feed.jpg)
+![Pool detail with 48h OHLCV chart](screenshots/detail-ohlcv.jpg)
+![Indonesian daily recap generator](screenshots/recap.jpg)
+
 ## Run it
 
 Static site, no build step:
